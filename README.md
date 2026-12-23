@@ -16,16 +16,32 @@
 
 ## Features
 
-- ✅ **One command** — `lanbeam photo.jpg`
+- ✅ **Easy menu** — run it with no commands and pick what to share
+- ✅ **One command mode** — `python lanbeam.py photo.jpg`
 - ✅ **QR code in terminal** — scan and download (no typing URLs)
 - ✅ **Files and folders** — folders are zipped on the fly
 - ✅ **Zero dependencies** — pure Python stdlib, works on 3.9+
 - ✅ **No cloud / no tracking** — everything stays on your LAN
-- ✅ **Optional PIN & expiry** — `--pin 1234 --expire 10`
+- ✅ **Optional PIN & expiry** — protect shares on shared networks
 - ✅ **Nice download page** — works great on phones
 - ✅ **Cross-platform** — Windows, macOS, Linux
 
-## Quick start
+## Quick start (no commands)
+
+### Windows (easiest)
+1. Download this repo (Code → Download ZIP) and unzip it
+2. Double-click **`Start-Lanbeam.bat`**
+3. Choose file/folder, press Enter for defaults, scan QR
+
+> You only need Python 3.9+ installed.
+
+### Menu mode (any OS)
+```bash
+python lanbeam.py
+```
+This opens an interactive menu where you can choose a file/folder and set PIN/expiry/port.
+
+## Command mode (optional)
 
 ```bash
 # share a file
@@ -66,7 +82,7 @@ No install required — it's a single file:
 
 ```bash
 curl -O https://raw.githubusercontent.com/Fgorrd/lanbeam/main/lanbeam.py
-python lanbeam.py myfile.zip
+python lanbeam.py
 ```
 
 Or clone:
@@ -74,23 +90,23 @@ Or clone:
 ```bash
 git clone https://github.com/Fgorrd/lanbeam.git
 cd lanbeam
-python lanbeam.py myfile.zip
+python lanbeam.py
 ```
 
 Or install as a command:
 
 ```bash
 pip install .
-lanbeam myfile.zip
+lanbeam
 ```
 
 ## Options
 
 ```text
-usage: lanbeam.py [-h] [--port PORT] [--pin PIN] [--expire MIN] [--host HOST] [--no-qr] [--name NAME] path
+usage: lanbeam.py [-h] [--port PORT] [--pin PIN] [--expire MIN] [--host HOST] [--no-qr] [--name NAME] [--menu] [path]
 
 positional arguments:
-  path           File or folder to share
+  path           File or folder to share (omit to open interactive menu)
 
 options:
   --port PORT    Port to listen on (default: 8000)
@@ -99,6 +115,7 @@ options:
   --host HOST    Bind/advertise a specific host IP
   --no-qr        Do not print QR code
   --name NAME    Download name (default: original name)
+  --menu         Force interactive menu
 ```
 
 ## How it works
@@ -108,7 +125,7 @@ options:
 3. Serves a small HTML download page and the file stream.
 4. (Folder mode) streams a ZIP archive generated on the fly into a temp file.
 
-Everything is standard library: `http.server`, `socket`, `zipfile`, `qrcode` generation is embedded.
+Everything is standard library: `http.server`, `socket`, `zipfile`, and an embedded QR generator.
 
 ## Notes
 

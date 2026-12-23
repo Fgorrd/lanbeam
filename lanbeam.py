@@ -693,35 +693,135 @@ class QuietThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
 def parse_args():
     p = argparse.ArgumentParser(prog="lanbeam", description="Share a file or folder over LAN with a QR code. Zero dependencies.")
-    p.add_argument("path", help="File or folder to share")
+    p.add_argument("path", nargs="?", help="File or folder to share (omit to open interactive menu)")
     p.add_argument("--port", type=int, default=8000, help="Port to listen on (default: 8000)")
     p.add_argument("--pin", default=None, help="Require a PIN to download")
     p.add_argument("--expire", type=float, default=None, metavar="MIN", help="Auto-stop after MIN minutes")
     p.add_argument("--host", default=None, help="Bind/advertise a specific host IP")
     p.add_argument("--no-qr", action="store_true", help="Do not print QR code")
     p.add_argument("--name", default=None, help="Download name (default: original name)")
+    p.add_argument("--menu", action="store_true", help="Force interactive menu")
     p.add_argument("--version", action="version", version=f"lanbeam {VERSION}")
     return p.parse_args()
 
 
-def main():
-    args = parse_args()
-    target = Path(args.path).expanduser().resolve()
-    if not target.exists():
-        print(f"Error: not found: {target}", file=sys.stderr)
-        sys.exit(1)
+def _clear_screen():
+    try:
+        os.system("cls" if os.name == "nt" else "clear")
+    except Exception:
+        pass
 
-    share = Share(target, name=args.name, pin=args.pin)
+
+def _pick_path_interactive() -> Path | None:
+    print()
+    print("  lanbeam — LAN file drop")
+    print("  =======================")
+    print()
+    print("  [1] Share a file")
+    print("  [2] Share a folder")
+    print("  [3] Show my LAN address")
+    print("  [0] Exit")
+    print()
+    choice = input("  Select option: ").strip()
+
+    if choice == "0":
+        return None
+    if choice == "3":
+        print()
+        print(f"  Your LAN IP: {get_lan_ip()}")
+        print()
+        input("  Press Enter to return to menu...")
+        return "MENU"  # type: ignore
+    if choice not in ("1", "2"):
+        print("  Invalid choice.")
+        time.sleep(1)
+        return "MENU"  # type: ignore
+
+    print()
+    print("  Tip: drag & drop the file/folder here, or paste a path.")
+    raw = input("  Path: ").strip()
+    # Windows drag&drop may add quotes
+    if (raw.startswith('"') and raw.endswith('"')) or (raw.startswith("'") and raw.endswith("'")):
+        raw = raw[1:-1]
+    raw = raw.strip()
+    if not raw:
+        print("  No path provided.")
+        time.sleep(1)
+        return "MENU"  # type: ignore
+
+    p = Path(raw).expanduser().resolve()
+    if not p.exists():
+        print(f"  Not found: {p}")
+        input("  Press Enter to return to menu...")
+        return "MENU"  # type: ignore
+    if choice == "1" and not p.is_file():
+        print("  That is not a file.")
+        input("  Press Enter to return to menu...")
+        return "MENU"  # type: ignore
+    if choice == "2" and not p.is_dir():
+        print("  That is not a folder.")
+        input("  Press Enter to return to menu...")
+        return "MENU"  # type: ignore
+    return p
+
+
+def interactive_menu(default_port=8000):
+    """Simple interactive menu for users who don't want to type commands."""
+    while True:
+        _clear_screen()
+        target = _pick_path_interactive()
+        if target is None:
+            return None
+        if target == "MENU":
+            continue
+
+        print()
+        print("  Settings (press Enter for defaults)")
+        pin = input("  PIN (empty = none): ").strip() or None
+
+        expire_raw = input("  Auto-stop minutes (empty = no): ").strip()
+        expire = None
+        if expire_raw:
+            try:
+                expire = float(expire_raw.replace(",", "."))
+                if expire <= 0:
+                    expire = None
+            except ValueError:
+                print("  Invalid number, ignoring expiry.")
+                expire = None
+
+        port_raw = input(f"  Port [{default_port}]: ").strip()
+        port = default_port
+        if port_raw:
+            try:
+                port = int(port_raw)
+            except ValueError:
+                print("  Invalid port, using default.")
+                port = default_port
+
+        return {
+            "path": target,
+            "pin": pin,
+            "expire": expire,
+            "port": port,
+            "host": None,
+            "name": None,
+            "no_qr": False,
+        }
+
+
+def run_share(target: Path, *, pin=None, expire=None, port=8000, host=None, name=None, no_qr=False):
+    share = Share(target, name=name, pin=pin)
     share.prepare()
 
-    host = args.host or get_lan_ip()
+    host_ip = host or get_lan_ip()
     bind_host = "0.0.0.0"
 
-    server = QuietThreadingHTTPServer((bind_host, args.port), Handler)
+    server = QuietThreadingHTTPServer((bind_host, port), Handler)
     server.share = share  # type: ignore
     server.download_count = 0  # type: ignore
 
-    url = f"http://{host}:{args.port}/"
+    url = f"http://{host_ip}:{port}/"
 
     print()
     print("  lanbeam — LAN file drop")
@@ -729,13 +829,13 @@ def main():
     kind = "Folder (zip)" if share.is_dir else "File"
     print(f"  {kind:8}: {share.download_name} ({human_size(share.size)})")
     print(f"  Address : {url}")
-    if args.expire:
-        print(f"  Expires : in {args.expire:g} min")
-    if args.pin:
-        print(f"  PIN     : {args.pin}")
+    if expire:
+        print(f"  Expires : in {expire:g} min")
+    if pin:
+        print(f"  PIN     : {pin}")
     print()
 
-    if not args.no_qr:
+    if not no_qr:
         matrix = _qr_make_matrix(url)
         if matrix:
             print("  Scan to download:")
@@ -744,10 +844,8 @@ def main():
             print("  (QR unavailable for this URL length)")
         print()
 
-    print("  Press Ctrl+C to stop.")
+    print("  Press Ctrl+C to stop sharing and return.")
     print()
-
-    stop = threading.Event()
 
     def serve():
         with server:
@@ -756,10 +854,19 @@ def main():
     t = threading.Thread(target=serve, daemon=True)
     t.start()
 
-    if args.expire:
-        timer = threading.Timer(args.expire * 60, lambda: (print("\n  Time expired. Stopping."), os._exit(0)))
+    expired = {"v": False}
+
+    if expire:
+        def _expire():
+            expired["v"] = True
+            print("\n  Time expired. Stopping...")
+            with contextlib.suppress(Exception):
+                server.shutdown()
+        timer = threading.Timer(expire * 60, _expire)
         timer.daemon = True
         timer.start()
+    else:
+        timer = None
 
     try:
         while t.is_alive():
@@ -767,10 +874,56 @@ def main():
     except KeyboardInterrupt:
         print("\n  Stopping...")
     finally:
+        if timer:
+            with contextlib.suppress(Exception):
+                timer.cancel()
         with contextlib.suppress(Exception):
             server.shutdown()
         share.cleanup()
-        print("  Bye.")
+        print("  Share stopped.")
+
+
+def main():
+    args = parse_args()
+
+    # Interactive menu when no path given or --menu
+    if args.menu or not args.path:
+        while True:
+            cfg = interactive_menu(default_port=args.port)
+            if not cfg:
+                print("  Bye.")
+                return
+            run_share(
+                cfg["path"],
+                pin=cfg["pin"] or args.pin,
+                expire=cfg["expire"] if cfg["expire"] is not None else args.expire,
+                port=cfg["port"],
+                host=cfg["host"] or args.host,
+                name=cfg["name"] or args.name,
+                no_qr=cfg["no_qr"] or args.no_qr,
+            )
+            print()
+            again = input("  Share another file? [Y/n]: ").strip().lower()
+            if again == "n":
+                print("  Bye.")
+                return
+            # loop back to menu
+        return
+
+    target = Path(args.path).expanduser().resolve()
+    if not target.exists():
+        print(f"Error: not found: {target}", file=sys.stderr)
+        sys.exit(1)
+
+    run_share(
+        target,
+        pin=args.pin,
+        expire=args.expire,
+        port=args.port,
+        host=args.host,
+        name=args.name,
+        no_qr=args.no_qr,
+    )
 
 
 if __name__ == "__main__":
