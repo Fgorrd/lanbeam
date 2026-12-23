@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import webbrowser
 import zipfile
 from pathlib import Path
 
@@ -420,52 +421,63 @@ def _rs_compute(data, nsym):
     return res
 
 
-def qr_to_unicode(matrix, border=2):
+def qr_to_text(matrix, border=2):
+    """Render QR matrix as ASCII (widely compatible in Windows terminals)."""
     if not matrix:
         return None
     size = len(matrix)
-    # add quiet zone
-    lines = []
     w = size + border * 2
-    # pad rows for 2-row blocks
+
     def get(r, c):
         rr = r - border
         cc = c - border
         if 0 <= rr < size and 0 <= cc < size:
             return matrix[rr][cc]
         return 0  # white
-    # Use half blocks: top pixel = upper, bottom = lower
-    # '▀' upper black, '▄' lower black, '█' both, ' ' none
-    for r in range(0, w, 2):
-        line = []
+
+    # Use "##" per module for better square proportions in most consoles.
+    lines = []
+    for r in range(w):
+        row = []
         for c in range(w):
-            top = get(r, c)
-            bot = get(r + 1, c) if r + 1 < w else 0
-            if top and bot:
-                ch = "█"
-            elif top and not bot:
-                ch = "▀"
-            elif not top and bot:
-                ch = "▄"
-            else:
-                ch = " "
-            line.append(ch)
-        lines.append("  " + "".join(line))
+            row.append("##" if get(r, c) else "  ")
+        lines.append("  " + "".join(row))
     return "\n".join(lines)
 
 def get_lan_ip():
     # best-effort LAN IP without sending data
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    ips = get_all_lan_ips()
+    # prefer 192.168/10./172. private ranges
+    for ip in ips:
+        if ip.startswith("192.168.") or ip.startswith("10.") or ip.startswith("172."):
+            return ip
+    return ips[0] if ips else "127.0.0.1"
+
+
+def get_all_lan_ips():
+    results = []
+    # UDP trick (no packets sent)
     try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
-    except Exception:
-        try:
-            return socket.gethostbyname(socket.gethostname())
-        except Exception:
-            return "127.0.0.1"
-    finally:
+        ip = s.getsockname()[0]
         s.close()
+        if ip and not ip.startswith("127."):
+            results.append(ip)
+    except Exception:
+        pass
+    # hostname lookup
+    try:
+        host = socket.gethostname()
+        _, _, addrs = socket.gethostbyname_ex(host)
+        for ip in addrs:
+            if ip and not ip.startswith("127.") and ip not in results:
+                results.append(ip)
+    except Exception:
+        pass
+    if not results:
+        results.append("127.0.0.1")
+    return results
 
 
 def human_size(n: int) -> str:
@@ -822,27 +834,39 @@ def run_share(target: Path, *, pin=None, expire=None, port=8000, host=None, name
     server.download_count = 0  # type: ignore
 
     url = f"http://{host_ip}:{port}/"
+    local_url = f"http://127.0.0.1:{port}/"
+    all_ips = get_all_lan_ips()
 
     print()
     print("  lanbeam — LAN file drop")
     print()
     kind = "Folder (zip)" if share.is_dir else "File"
     print(f"  {kind:8}: {share.download_name} ({human_size(share.size)})")
-    print(f"  Address : {url}")
+    print(f"  Open on this PC: {local_url}")
+    print(f"  Open on phone :  {url}")
+    if len(all_ips) > 1:
+        print("  Other LAN IPs :  " + ", ".join(all_ips))
     if expire:
         print(f"  Expires : in {expire:g} min")
     if pin:
         print(f"  PIN     : {pin}")
     print()
+    print("  If phone can't open: check same Wi-Fi, disable VPN, allow Python in firewall.")
+    print()
 
     if not no_qr:
         matrix = _qr_make_matrix(url)
-        if matrix:
-            print("  Scan to download:")
-            print(qr_to_unicode(matrix))
+        qr = qr_to_text(matrix)
+        if qr:
+            print("  Scan to download (QR):")
+            print(qr)
         else:
             print("  (QR unavailable for this URL length)")
         print()
+
+    # Open local page automatically for convenience
+    with contextlib.suppress(Exception):
+        webbrowser.open(local_url)
 
     print("  Press Ctrl+C to stop sharing and return.")
     print()
